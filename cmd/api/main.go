@@ -40,7 +40,6 @@ func main() {
 	svc := service.NewLinkService(pg, redis)
 
 	statsWorker := worker.NewStatsWorker(rootCtx, redis, pg, log)
-	defer statsWorker.Stop()
 
 	h := handler.New(svc, statsWorker)
 
@@ -66,11 +65,13 @@ func main() {
 	}
 
 	log.Info("shutting down")
+
+	statsWorker.Stop()
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("http shutdown", "err", err)
 	}
-	// statsWorker.Stop() вызовется через defer - сделает финальный flush
 	log.Info("shutdown complete")
 }
