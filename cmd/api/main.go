@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,16 +24,23 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ctx := context.Background()
-	pg, err := repository.NewPostgresRepo(ctx, cfg.DatabaseURL)
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	defer rootCancel()
+
+	pg, err := repository.NewPostgresRepo(rootCtx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("postgres: %v", err)
+		log.Error("postgres", "err", err)
+		os.Exit(1)
 	}
 	redis := repository.NewRedisRepo(cfg.RedisAddr)
 	defer redis.Close()
 
 	svc := service.NewLinkService(pg, redis)
-	statsWorker := worker.NewStatsWorker(redis, pg, 4)
+
+	statsWorker := worker.NewStatsWorker(rootCtx, redis, pg, log)
+	defer statsWorker.Stop()
 
 	h := handler.New(svc, statsWorker)
 
@@ -45,16 +53,24 @@ func main() {
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+			log.Error("listen", "err", err)
+			rootCancel()
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case <-quit:
+	case <-rootCtx.Done():
+	}
 
+	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
-	log.Println("shutdown complete")
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("http shutdown", "err", err)
+	}
+	// statsWorker.Stop() вызовется через defer - сделает финальный flush
+	log.Info("shutdown complete")
 }

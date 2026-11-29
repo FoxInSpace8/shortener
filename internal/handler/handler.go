@@ -42,7 +42,6 @@ func (h *Handler) Redirect(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
-	h.worker.Publish(code)
 	c.Redirect(http.StatusFound, url)
 }
 

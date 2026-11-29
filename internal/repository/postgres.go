@@ -54,14 +54,21 @@ func (r *PostgresRepo) GetByCode(ctx context.Context, code string) (*model.Link,
 	return &l, nil
 }
 
-// AddVisits - батчевая запись переходов из воркера
-func (r *PostgresRepo) AddVisits(ctx context.Context, code string, count int64) error {
+// AddVisitsBatch - один INSERT на весь батч
+// codes и counts - параллельные срезы одинаковой длины
+// Посетители без совпадения по code просто игнорируются (LEFT JOIN / INNER JOIN)
+func (r *PostgresRepo) AddVisitsBatch(ctx context.Context, codes []string, counts []int64) error {
+	if len(codes) == 0 {
+		return nil
+	}
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO visits (link_id, visited_at)
-		 SELECT id, now() FROM links WHERE code = $1`,
-		code,
+		 SELECT l.id, now()
+		 FROM unnest($1::text[], $2::bigint[]) AS t(code, cnt)
+		 JOIN links l ON l.code = t.code
+		 CROSS JOIN generate_series(1, t.cnt)`,
+		codes, counts,
 	)
-	// Для простоты: один визит. Батчинг по count - упражнение для вас.
 	return err
 }
 
